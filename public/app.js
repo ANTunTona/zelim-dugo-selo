@@ -141,6 +141,9 @@ function bindEvents() {
   );
 
   document
+    .querySelector("#exportCsvButton")
+    .addEventListener("click", exportCsv);
+  document
     .querySelector("#exportButton")
     .addEventListener("click", exportJson);
 
@@ -1111,7 +1114,111 @@ function loadSupported() {
     return [];
   }
 }
+function exportCsv() {
+  if (!state.proposals.length) {
+    toast(
+      "Nema prijedloga za CSV izvoz.",
+      "error"
+    );
 
+    return;
+  }
+
+  const headers = [
+    "ID",
+    "Prijedlog",
+    "Obrazloženje",
+    "Kategorija",
+    "Status",
+    "Broj podrški",
+    "Kreirano",
+    "Moderirano"
+  ];
+    const rows = state.proposals.map(
+    proposal => [
+      proposal.id,
+      proposal.text,
+      proposal.description,
+      proposal.category,
+      statusLabel(proposal.status),
+      proposal.support,
+      proposal.createdAt,
+      proposal.moderatedAt || ""
+    ]
+  );
+    const csvRows = [
+    headers,
+    ...rows
+  ].map(row =>
+    row
+      .map(escapeCsvCell)
+      .join(",")
+  );
+
+  const csvContent =
+    csvRows.join("\r\n");
+
+  const utf8Content =
+    new TextEncoder().encode(csvContent);
+
+  const csvBytes = new Uint8Array(
+    utf8Content.length + 3
+  );
+
+  csvBytes.set(
+    [0xef, 0xbb, 0xbf],
+    0
+  );
+
+  csvBytes.set(
+    utf8Content,
+    3
+  );
+
+  const blob = new Blob(
+    [csvBytes],
+    {
+      type: "text/csv;charset=utf-8"
+    }
+  );
+
+  const url =
+    URL.createObjectURL(blob);
+
+  const link =
+    document.createElement("a");
+
+  link.href = url;
+  link.download =
+    `zelim-dugo-selo-prijedlozi-${new Date()
+      .toISOString()
+      .slice(0, 10)}.csv`;
+
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+
+  URL.revokeObjectURL(url);
+
+  toast(
+    "CSV izvoz je pripremljen."
+  );
+}
+
+
+function escapeCsvCell(value) {
+  let text = String(
+    value ?? ""
+  )
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n");
+
+  if (/^[\t\n ]*[=+\-@]/.test(text)) {
+    text = "'" + text;
+  }
+
+  return `"${text.replace(/"/g, '""')}"`;
+}
 function exportJson() {
   const blob = new Blob(
     [
