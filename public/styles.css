@@ -496,13 +496,27 @@
 
     .footer-links a { text-decoration: none; }
 
-    .copyright {
+        .copyright {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      flex-wrap: wrap;
       margin-top: 32px;
       padding-top: 20px;
       color: var(--muted);
       border-top: 1px solid #d1dfea;
       text-align: center;
       font-size: .9rem;
+    }
+
+    .footer-mark {
+      width: 46px;
+      height: auto;
+      flex: 0 0 auto;
+      color: #0b4f86;
+      fill: currentColor;
+      opacity: .55;
     }
 
     dialog {
