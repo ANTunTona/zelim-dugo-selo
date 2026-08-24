@@ -1,7 +1,7 @@
 "use strict";
 
 const SUPPORT_KEY = "zds.supported.v1";
-const VISITOR_KEY = "zds.visitorId.v1";
+
 
 const categoryIcons = {
   Promet: "🚌",
@@ -20,7 +20,6 @@ const state = {
   category: "all",
   sort: "newest",
   adminStatus: "all",
-  adminKey: "",
   adminStats: null
 };
 
@@ -36,7 +35,6 @@ const el = {
   approvedCount: document.querySelector("#approvedCount"),
   supportCount: document.querySelector("#supportCount"),
   categoryCount: document.querySelector("#categoryCount"),
-  visitorCount: document.querySelector("#visitorCount"),
   searchInput: document.querySelector("#searchInput"),
   categoryFilter: document.querySelector("#categoryFilter"),
   sortFilter: document.querySelector("#sortFilter"),
@@ -46,13 +44,11 @@ const el = {
   adminCode: document.querySelector("#adminCode"),
   adminList: document.querySelector("#adminList"),
   adminStatusFilter: document.querySelector("#adminStatusFilter"),
-  adminVisitors: document.querySelector("#adminVisitors"),
   adminTotal: document.querySelector("#adminTotal"),
   adminPending: document.querySelector("#adminPending"),
   adminApproved: document.querySelector("#adminApproved"),
   adminRejected: document.querySelector("#adminRejected"),
   adminSupports: document.querySelector("#adminSupports"),
-  adminConversion: document.querySelector("#adminConversion"),
   adminApprovalRate: document.querySelector("#adminApprovalRate"),
   adminModerationTime: document.querySelector("#adminModerationTime"),
   adminCategoryStats: document.querySelector("#adminCategoryStats"),
@@ -64,6 +60,12 @@ const el = {
 initialise();
 
 async function initialise() {
+    try {
+    localStorage.removeItem("zds.visitorId.v1");
+  } catch {
+    // Local storage može biti nedostupan.
+  }
+
   populateCategoryFilter();
   bindEvents();
 
@@ -75,10 +77,6 @@ async function initialise() {
   try {
     await loadPublicProposals();
     renderAll();
-    trackAnonymousVisit().catch(error => {
-      console.error(error);
-      el.visitorCount.textContent = "—";
-});
   } catch (error) {
     console.error(error);
 
@@ -178,51 +176,7 @@ function bindEvents() {
       });
     });
 }
-async function trackAnonymousVisit() {
-  const visitorId = getOrCreateVisitorId();
 
-  const response = await fetch("/api/visitors", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json"
-    },
-    body: JSON.stringify({ visitorId })
-  });
-
-  const result = await readJson(response);
-
-  if (!response.ok) {
-    throw new Error(
-      result.error ||
-        "Broj posjetitelja nije moguće učitati."
-    );
-  }
-
-  el.visitorCount.textContent = Number(
-    result.uniqueVisitors || 0
-  ).toLocaleString("hr-HR");
-}
-
-function getOrCreateVisitorId() {
-  try {
-    let visitorId =
-      localStorage.getItem(VISITOR_KEY);
-
-    if (!visitorId) {
-      visitorId = crypto.randomUUID();
-
-      localStorage.setItem(
-        VISITOR_KEY,
-        visitorId
-      );
-    }
-
-    return visitorId;
-  } catch {
-    return crypto.randomUUID();
-  }
-}
 async function loadPublicProposals() {
   const response = await fetch("/api/proposals", {
     headers: {
@@ -722,9 +676,6 @@ function renderAdminAnalytics() {
   const formatPercent = value =>
     `${formatDecimal(value)} %`;
 
-  el.adminVisitors.textContent =
-    formatNumber(stats.uniqueVisitors);
-
   el.adminTotal.textContent =
     formatNumber(stats.totalProposals);
 
@@ -739,11 +690,6 @@ function renderAdminAnalytics() {
 
   el.adminSupports.textContent =
     formatNumber(stats.totalSupports);
-
-    el.adminConversion.textContent =
-    formatDecimal(
-      stats.proposalsPer100Visitors
-    );
 
   el.adminApprovalRate.textContent =
     formatPercent(stats.approvalRate);

@@ -21,13 +21,7 @@ export default {
       if (url.pathname === "/api/proposals" && request.method === "POST") {
         return createProposal(request, env);
       }
-      if (url.pathname === "/api/visitors" && request.method === "POST") {
-        return trackAnonymousVisitor(request, env);
-      }
 
-      if (url.pathname === "/api/public-stats" && request.method === "GET") {
-        return getPublicStats(env);
-      }
       if (
         /^\/api\/proposals\/\d+\/support$/.test(url.pathname) &&
         request.method === "POST"
@@ -179,89 +173,6 @@ async function createProposal(request, env) {
   });
 }
 
-  async function trackAnonymousVisitor(request, env) {
-  let body;
-
-  try {
-    body = await request.json();
-  } catch {
-    return Response.json(
-      { error: "Neispravan zahtjev." },
-      { status: 400 }
-    );
-  }
-
-  const visitorId = String(body.visitorId || "").trim();
-
-  const uuidPattern =
-    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-  if (!uuidPattern.test(visitorId)) {
-    return Response.json(
-      { error: "Neispravan anonimni identifikator." },
-      { status: 400 }
-    );
-  }
-
-  const encodedId = new TextEncoder().encode(visitorId);
-
-  const hashBuffer = await crypto.subtle.digest(
-    "SHA-256",
-    encodedId
-  );
-
-  const visitorHash = Array.from(
-    new Uint8Array(hashBuffer)
-  )
-    .map(byte => byte.toString(16).padStart(2, "0"))
-    .join("");
-
-  await env.DB.prepare(`
-    INSERT INTO visitors (
-      visitor_hash,
-      first_seen,
-      last_seen
-    )
-    VALUES (?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-    ON CONFLICT(visitor_hash)
-    DO UPDATE SET last_seen = CURRENT_TIMESTAMP
-  `)
-    .bind(visitorHash)
-    .run();
-
-  return getPublicStats(env);
-}
-
-async function getPublicStats(env) {
-  const visitorStats = await env.DB.prepare(`
-    SELECT COUNT(*) AS uniqueVisitors
-    FROM visitors
-  `).first();
-
-  const proposalStats = await env.DB.prepare(`
-    SELECT
-      COUNT(*) AS approvedProposals,
-      COALESCE(SUM(support_count), 0) AS totalSupports
-    FROM proposals
-    WHERE status = 'approved'
-  `).first();
-
-  return Response.json({
-    uniqueVisitors: Number(
-      visitorStats.uniqueVisitors || 0
-    ),
-    approvedProposals: Number(
-      proposalStats.approvedProposals || 0
-    ),
-    totalSupports: Number(
-      proposalStats.totalSupports || 0
-    )
-  });
-}
-
-
-
-
   function isAdminRequest(request, env) {
   const adminKey = request.headers.get("X-Admin-Key");
   return Boolean(env.ADMIN_KEY) && adminKey === env.ADMIN_KEY;
@@ -321,7 +232,7 @@ async function getAdminStats(request, env) {
     );
   }
 
-  const [proposalStats, visitorStats, categoryResult] = await Promise.all([
+    const [proposalStats, categoryResult] = await Promise.all([
     env.DB.prepare(`
       SELECT
         COUNT(*) AS totalProposals,
@@ -347,11 +258,6 @@ async function getAdminStats(request, env) {
           END
         ) AS averageModerationHours
       FROM proposals
-    `).first(),
-
-    env.DB.prepare(`
-      SELECT COUNT(*) AS uniqueVisitors
-      FROM visitors
     `).first(),
 
     env.DB.prepare(`
@@ -384,15 +290,9 @@ async function getAdminStats(request, env) {
   const totalSupports = Number(
     proposalStats.totalSupports || 0
   );
-  const uniqueVisitors = Number(
-    visitorStats.uniqueVisitors || 0
-  );
+
   const moderatedProposals =
     approvedProposals + rejectedProposals;
-
-  const proposalsPer100Visitors = uniqueVisitors > 0
-    ? (totalProposals / uniqueVisitors) * 100
-    : 0;
 
   const approvalRate = moderatedProposals > 0
     ? (approvedProposals / moderatedProposals) * 100
@@ -409,8 +309,6 @@ async function getAdminStats(request, env) {
     approvedProposals,
     rejectedProposals,
     totalSupports,
-    uniqueVisitors,
-    proposalsPer100Visitors: Number(proposalsPer100Visitors.toFixed(1)),
     approvalRate: Number(approvalRate.toFixed(1)),
     averageModerationHours:
       averageModerationHours === null
