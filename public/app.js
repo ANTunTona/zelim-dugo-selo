@@ -211,6 +211,11 @@ async function handleProposalSubmit(event) {
   const description =
     el.proposalDescription.value.trim();
 
+    const turnstileToken =
+    el.proposalForm.querySelector(
+      '[name="cf-turnstile-response"]'
+    )?.value || "";
+
   if (el.website.value) {
     toast("Slanje nije uspjelo.", "error");
     return;
@@ -241,6 +246,13 @@ async function handleProposalSubmit(event) {
     el.rulesAccepted.focus();
     return;
   }
+    if (!turnstileToken) {
+    toast(
+      "Pričekaj završetak sigurnosne provjere.",
+      "error"
+    );
+    return;
+  }
 
   const submitButton =
     el.proposalForm.querySelector(
@@ -264,7 +276,8 @@ async function handleProposalSubmit(event) {
         body: JSON.stringify({
           text,
           category,
-          description
+          description,
+          turnstileToken
         })
       }
     );
@@ -293,6 +306,10 @@ async function handleProposalSubmit(event) {
       "error"
     );
   } finally {
+    if (window.turnstile) {
+      window.turnstile.reset();
+    }
+
     if (submitButton) {
       submitButton.disabled = false;
     }

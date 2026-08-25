@@ -84,6 +84,8 @@ async function createProposal(request, env) {
   const description = String(body.description || "").trim();
   const category = String(body.category || "").trim();
 
+  const turnstileToken = String(body.turnstileToken || "").trim();
+
   if (text.length < 12 || text.length > 300) {
     return Response.json(
       { error: "Prijedlog mora imati između 12 i 300 znakova." },
@@ -101,6 +103,54 @@ async function createProposal(request, env) {
   if (!allowedCategories.includes(category)) {
     return Response.json(
       { error: "Odabrana kategorija nije dopuštena." },
+      { status: 400 }
+    );
+  }
+    if (!env.TURNSTILE_SECRET_KEY) {
+    console.error("TURNSTILE_SECRET_KEY nije konfiguriran.");
+
+    return Response.json(
+      { error: "Slanje prijedloga trenutačno nije dostupno." },
+      { status: 503 }
+    );
+  }
+
+  if (!turnstileToken || turnstileToken.length > 2048) {
+    return Response.json(
+      { error: "Sigurnosna provjera nije dovršena." },
+      { status: 400 }
+    );
+  }
+
+  let turnstileResult;
+
+  try {
+    turnstileResult = await verifyTurnstileToken(
+      turnstileToken,
+      env.TURNSTILE_SECRET_KEY
+    );
+  } catch (error) {
+    console.error("Turnstile provjera nije dostupna:", error);
+
+    return Response.json(
+      { error: "Sigurnosna provjera trenutačno nije dostupna." },
+      { status: 503 }
+    );
+  }
+
+  const expectedHostname =
+    new URL(request.url).hostname;
+
+  if (
+    !turnstileResult.success ||
+    turnstileResult.action !== "proposal_submit" ||
+    turnstileResult.hostname !== expectedHostname
+  ) {
+    return Response.json(
+      {
+        error:
+          "Sigurnosna provjera nije uspjela. Osvježi stranicu i pokušaj ponovno."
+      },
       { status: 400 }
     );
   }
@@ -130,7 +180,29 @@ async function createProposal(request, env) {
     { status: 201 }
   );
 }
+  async function verifyTurnstileToken(token, secretKey) {
+  const response = await fetch(
+    "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        secret: secretKey,
+        response: token
+      })
+    }
+  );
 
+  if (!response.ok) {
+    throw new Error(
+      `Turnstile Siteverify vratio je status ${response.status}.`
+    );
+  }
+
+  return response.json();
+}
 
   async function supportProposal(env, url) {
   const pathParts = url.pathname.split("/").filter(Boolean);

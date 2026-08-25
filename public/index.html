@@ -100,6 +100,14 @@
             <span>Potvrđujem da je prijedlog dobronamjeran, pristojan i bez osobnih podataka drugih osoba.</span>
           </label>
 
+            <div
+            class="cf-turnstile"
+            data-sitekey="0x4AAAAAAEcAU0BfBdPICrhf"
+            data-theme="light"
+            data-size="flexible"
+            data-action="proposal_submit"
+          ></div>
+
           <button class="button button-primary button-block" type="submit">Pošalji prijedlog</button>
 
           <p class="form-note">
@@ -345,6 +353,8 @@
   </dialog>
 
   <div class="toast-wrap" id="toastWrap" aria-live="polite"></div>
+
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 
   <script src="app.js"></script>
 </body>
