@@ -132,9 +132,23 @@
     .hero {
       position: relative;
       overflow: hidden;
-      background:
-        linear-gradient(90deg, rgba(224,241,255,.98) 0%, rgba(224,241,255,.91) 43%, rgba(224,241,255,.30) 72%, rgba(224,241,255,.08) 100%),
-        linear-gradient(135deg, #c2e1ff 0%, #ebf6ff 48%, #9fc8ef 100%);
+      background: #e0f1ff;
+    }
+
+    /* Sezonska fotografija gradske jezgre, bez promjena sadržaja ili obrasca. */
+    .hero::before {
+      content: "";
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: min(100%, calc(50% + 300px));
+      background-image:
+        linear-gradient(90deg, transparent 0%, transparent 72%, #e0f1ff 100%),
+        linear-gradient(180deg, rgba(8,26,48,.12) 0%, rgba(8,26,48,.60) 38%, rgba(8,26,48,.62) 66%, rgba(8,26,48,.15) 100%),
+        url("./dugo-selo-bozic.webp");
+      background-position: center, center, center 40%;
+      background-size: cover;
+      background-repeat: no-repeat;
+      pointer-events: none;
     }
 
     .hero::after {
@@ -148,13 +162,11 @@
       transform: rotate(-4deg);
     }
 
-    .hero-art {
-      position: absolute;
-      right: 2%;
-      bottom: 65px;
-      width: min(50vw, 620px);
-      opacity: .82;
-      pointer-events: none;
+    .hero-art { display: none; }
+
+    .hero-copy {
+      color: #fff;
+      text-shadow: 0 2px 8px rgba(8,26,48,.85);
     }
 
     .hero-grid {
@@ -177,7 +189,7 @@
     .hero-copy p {
       max-width: 650px;
       margin: 0;
-      color: #41536d;
+      color: #fff;
       font-size: clamp(1.05rem, 2vw, 1.25rem);
     }
 
@@ -713,9 +725,14 @@
         padding-top: 56px;
       }
 
-      .hero-art {
-        width: 86vw;
-        opacity: .20;
+      .hero::before {
+        width: 100%;
+        height: min(100%, 640px);
+        bottom: auto;
+        background-image:
+          linear-gradient(180deg, rgba(8,26,48,.66) 0%, rgba(8,26,48,.52) 38%, rgba(8,26,48,.14) 65%, #e0f1ff 100%),
+          url("./dugo-selo-bozic.webp");
+        background-position: center, center 30%;
       }
 
       .stats-grid,
