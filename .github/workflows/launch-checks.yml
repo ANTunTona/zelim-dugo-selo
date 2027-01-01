@@ -22,7 +22,18 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: node --check public/app.js && node --check src/worker.js
+      - name: Check real local D1 migrations
+        run: node scripts/check-d1.mjs
       - name: Validate Wrangler build without publishing
         run: npx --no-install wrangler deploy --dry-run --outdir .wrangler/dry-run
         env:
           WRANGLER_SEND_METRICS: 'false'
+
+      - name: Install pinned browser test tooling
+        run: |
+          npm install --no-save --package-lock=false playwright@1.62.1
+          npx --no-install playwright install --with-deps chromium
+      - name: Check browser UI at mobile and desktop widths
+        run: node scripts/browser-smoke.cjs
+      - name: Dependency advisory check
+        run: npm audit --audit-level=high
