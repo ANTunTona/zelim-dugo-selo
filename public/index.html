@@ -3,10 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Želim da Dugo Selo – mjesto za dobronamjerne prijedloge građana.">
+  <meta name="description" content="Predloži i podrži ideje za bolji život u Dugom Selu. Neovisna građanska inicijativa.">
+  <meta property="og:title" content="Želim da Dugo Selo…">
+  <meta property="og:description" content="Predloži i podrži ideje za bolji život u našem gradu.">
+  <meta property="og:type" content="website">
   <title>Želim da Dugo Selo…</title>
 
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=2">
 </head>
 
 <body>
@@ -17,41 +20,31 @@
         <span>Želim da Dugo Selo…</span>
       </a>
 
-      <button class="menu-button" id="menuButton" aria-label="Otvori izbornik">☰</button>
+      <button class="menu-button" id="menuButton" type="button" aria-label="Otvori izbornik" aria-controls="navLinks" aria-expanded="false">☰</button>
 
       <nav class="nav-links" id="navLinks" aria-label="Glavna navigacija">
         <a href="#pocetna">Početna</a>
         <a href="#prijedlozi">Prijedlozi</a>
         <a href="#kako-radi">Kako radi</a>
-        <button class="button button-outline" id="openAdminButton">Administracija</button>
+        <a href="#privatnost">Privatnost</a>
       </nav>
     </div>
   </header>
 
   <main>
     <section class="hero" id="pocetna">
-      <svg class="hero-art" viewBox="0 0 700 360" role="img" aria-label="Ilustracija gradske jezgre">
-        <g fill="none" stroke="#0b4f86" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M80 300h560" opacity=".55"/>
-          <path d="M120 300V210h110v90M230 300V170h120v130M350 300V225h120v75M470 300V195h100v105"/>
-          <path d="M260 170v-70h60v70M270 100l20-42 20 42M290 58V24"/>
-          <path d="M135 210l40-45 40 45M380 225l30-36 30 36M490 195l30-35 30 35"/>
-          <path d="M145 300v-40h28v40M190 300v-40h28v40M270 300v-52h28v52M315 300v-52h28v52M400 300v-40h28v40M500 300v-42h28v42"/>
-          <path d="M585 300v-95m0 0c-22 16-30 35-25 55 13-2 21-9 25-21 4 12 12 19 25 21 5-20-3-39-25-55z"/>
-          <path d="M92 300v-76m0 0c-18 14-25 29-21 46 11-2 18-8 21-18 4 10 10 16 21 18 4-17-3-32-21-46z"/>
-        </g>
-      </svg>
-
       <div class="container hero-grid">
         <div class="hero-copy">
           <h1>Želim da Dugo Selo…</h1>
           <p>
-            Podijelite dobronamjerne ideje za kvalitetniji, ugodniji i ljepši život u našem gradu.
-            Svaki prijedlog pregledava se prije objave.
+            Podijeli ideju za kvalitetniji život u našem gradu ili podrži prijedloge drugih građana.
+            Bez registracije, uz pregled prije objave.
           </p>
+          <a class="button hero-link" href="#prijedlozi">Pogledaj prijedloge <span aria-hidden="true">↓</span></a>
+          <p class="hero-note">Neovisna građanska inicijativa, nije službena stranica Grada.</p>
         </div>
 
-        <form class="form-card" id="proposalForm" novalidate>
+        <form class="form-card" id="proposalForm" novalidate tabindex="-1">
           <h2>Dovrši rečenicu: „Želim da Dugo Selo…”</h2>
 
           <div class="field">
@@ -82,7 +75,7 @@
           </div>
 
           <div class="field">
-            <label for="proposalDescription">Kratko obrazloženje</label>
+            <label for="proposalDescription">Kratko obrazloženje <span class="optional">(neobavezno)</span></label>
             <textarea
               id="proposalDescription"
               maxlength="500"
@@ -110,9 +103,8 @@
 
           <button class="button button-primary button-block" type="submit">Pošalji prijedlog</button>
 
-          <p class="form-note">
-            🔒 Prijedlog se ne objavljuje automatski, nego tek nakon pregleda administratora.
-          </p>
+          <p class="form-note">Prijedlog se objavljuje tek nakon pregleda administratora. <a href="#privatnost">Privatnost</a></p>
+          <p class="form-feedback" id="formFeedback" role="status" hidden></p>
         </form>
       </div>
     </section>
@@ -122,7 +114,7 @@
         <article class="stat-card">
           <div class="stat-icon" aria-hidden="true">💡</div>
           <div>
-            <span class="stat-value" id="approvedCount">0</span>
+            <span class="stat-value" id="approvedCount">—</span>
             <span class="stat-label">objavljenih prijedloga</span>
           </div>
         </article>
@@ -130,7 +122,7 @@
         <article class="stat-card">
           <div class="stat-icon" aria-hidden="true">🤝</div>
           <div>
-            <span class="stat-value" id="supportCount">0</span>
+            <span class="stat-value" id="supportCount">—</span>
             <span class="stat-label">ukupno podrški</span>
           </div>
         </article>
@@ -138,7 +130,7 @@
         <article class="stat-card">
           <div class="stat-icon" aria-hidden="true">🗂️</div>
           <div>
-            <span class="stat-value" id="categoryCount">0</span>
+            <span class="stat-value" id="categoryCount">—</span>
             <span class="stat-label">aktivnih kategorija</span>
           </div>
         </article>
@@ -169,6 +161,10 @@
           </select>
         </div>
 
+        <div class="proposal-results">
+          <span id="resultsCount" role="status"></span>
+          <button type="button" class="text-button" id="clearFilters" hidden>Poništi filtre</button>
+        </div>
         <div class="proposal-grid" id="proposalList" aria-live="polite"></div>
       </div>
     </section>
@@ -207,6 +203,27 @@
           nisu dopušteni vrijeđanje, prijetnje, političko prepucavanje, reklame, objavljivanje osobnih podataka drugih osoba, prozivanje pojedinaca, neprovjerene optužbe ni sadržaj koji može povrijediti nečiji ugled, čast ili privatnost.
           Cilj je konstruktivno predlaganje rješenja za kvalitetniji život u Dugom Selu.
         </div>
+
+        <div class="next-steps">
+          <h3>Što nakon prikupljanja prijedloga?</h3>
+          <p>Broj podrški pokazuje koje ideje privlače interes posjetitelja. Cilj je javno sažeti najvažnije prijedloge i po potrebi ih predstaviti nadležnima. Podrška nije službeno glasovanje, a objava ne znači da je Grad preuzeo obvezu realizacije.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section privacy-section" id="privatnost">
+      <div class="container">
+        <h2>Privatnost i podaci</h2>
+        <details>
+          <summary>Koji se podaci koriste i zašto?</summary>
+          <p>Ne tražimo ime, e-mail ni registraciju za slanje prijedloga. Čuvamo uneseni prijedlog, obrazloženje, kategoriju, status i vrijeme zaprimanja. Odobreni prijedlozi i broj podrški javno su vidljivi. Molimo da u tekst ne unosiš osobne podatke, uključujući vlastite.</p>
+          <p>Za sprječavanje ponovljene podrške koristimo nasumični identifikator u tehničkom kolačiću (do godinu dana) i njegov sažetak u bazi, povezan s podržanim prijedlozima. Zapisi podrški čuvaju se uz prijedlog do njegovog brisanja. Aplikacija ne pohranjuje IP adresu u evidenciju podrški. Brisanje kolačića ili drugi preglednik mogu omogućiti novu podršku; rezultat zato nije reprezentativna anketa niti provjera identiteta.</p>
+          <p>Za sprječavanje ponavljanja sigurnosne provjere kratkotrajno čuvamo sažetak iskorištenog tokena; istekli zapisi brišu se pri idućoj provjeri. Za hosting i zaštitu od automatiziranih zahtjeva koristimo Cloudflare i Turnstile, koji mogu obrađivati tehničke podatke prema vlastitim pravilima. Više informacija: <a href="https://www.cloudflare.com/privacypolicy/" rel="noopener noreferrer" target="_blank">Cloudflareova politika privatnosti</a>.</p>
+        </details>
+        <details>
+          <summary>Kontakt i zahtjevi vezani uz sadržaj</summary>
+          <p id="projectContact">Za pitanja, povratne informacije i zahtjeve vezane uz sadržaj ili privatnost piši na <a href="mailto:buildyourcity.croatia@gmail.com">buildyourcity.croatia@gmail.com</a>.</p>
+        </details>
       </div>
     </section>
   </main>
@@ -224,7 +241,9 @@
           <div class="footer-links">
             <a href="#kako-radi">Kako radi</a>
             <a href="#prijedlozi">Prijedlozi</a>
-            <a href="#pocetna">Pošalji prijedlog</a>
+            <a href="#proposalForm">Pošalji prijedlog</a>
+            <a href="#privatnost">Privatnost i kontakt</a>
+            <button type="button" class="text-button admin-entry" id="openAdminButton">Administracija</button>
           </div>
         </div>
 
@@ -232,6 +251,7 @@
           <h4>Područje inicijative</h4>
           <div class="footer-links">
             <span>Dugo Selo, Hrvatska</span>
+            <a href="mailto:buildyourcity.croatia@gmail.com" style="overflow-wrap:anywhere">buildyourcity.croatia@gmail.com</a>
           </div>
         </div>
       </div>
@@ -254,17 +274,30 @@
     </div>
   </footer>
 
-  <dialog id="adminLoginDialog">
+  <dialog id="supportDialog" aria-labelledby="supportDialogTitle">
     <div class="dialog-body">
       <div class="dialog-header">
-        <h2>Administratorska prijava</h2>
+        <h2 id="supportDialogTitle">Potvrdi podršku</h2>
+        <button class="close-button" data-close="supportDialog" type="button" aria-label="Zatvori">×</button>
+      </div>
+      <p>Jednokratna sigurnosna provjera za ovaj preglednik pomaže spriječiti zlouporabu.</p>
+      <div id="supportTurnstile"></div>
+      <p id="supportFeedback" role="status"></p>
+      <button class="button button-primary button-block" id="confirmSupport" type="button" disabled>Potvrdi podršku</button>
+    </div>
+  </dialog>
+
+  <dialog id="adminLoginDialog" aria-labelledby="adminLoginTitle">
+    <div class="dialog-body">
+      <div class="dialog-header">
+        <h2 id="adminLoginTitle">Administratorska prijava</h2>
         <button class="close-button" data-close="adminLoginDialog" aria-label="Zatvori">×</button>
       </div>
 
       <form id="adminLoginForm">
         <div class="field">
           <label for="adminCode">Administratorska lozinka</label>
-          <input id="adminCode" type="password" required>
+          <input id="adminCode" type="password" autocomplete="current-password" required>
         </div>
 
         <button class="button button-primary button-block" type="submit">Otvori administraciju</button>
@@ -273,11 +306,11 @@
     </div>
   </dialog>
 
-  <dialog class="admin-dialog" id="adminPanelDialog">
+  <dialog class="admin-dialog" id="adminPanelDialog" aria-labelledby="adminPanelTitle">
     <div class="dialog-body">
       <div class="dialog-header">
         <div>
-          <h2>Administracija prijedloga</h2>
+          <h2 id="adminPanelTitle">Administracija prijedloga</h2>
           <p style="margin:4px 0 0;color:var(--muted)">Pregled i moderiranje zaprimljenih prijedloga.</p>
         </div>
         <button class="close-button" data-close="adminPanelDialog" aria-label="Zatvori">×</button>
@@ -329,7 +362,7 @@
         </div>
       </section>
       <div class="admin-toolbar">
-        <select id="adminStatusFilter">
+        <select id="adminStatusFilter" aria-label="Filtriraj po statusu">
           <option value="all">Svi statusi</option>
           <option value="pending">Na čekanju</option>
           <option value="approved">Odobreno</option>
@@ -354,8 +387,8 @@
 
   <div class="toast-wrap" id="toastWrap" aria-live="polite"></div>
 
-  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" defer></script>
 
-  <script src="app.js"></script>
+  <script src="app.js?v=2"></script>
 </body>
 </html>
