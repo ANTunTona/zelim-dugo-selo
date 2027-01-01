@@ -4,7 +4,7 @@ Neovisna građanska inicijativa. Cloudflare Workers + D1; statičko sučelje bez
 
 ## Razvoj i provjera
 
-- Node.js 22.13+ (testovi koriste ugrađeni SQLite; testirani na Node.js 24).
+- Node.js 22.19+ (testovi koriste ugrađeni SQLite; testirani na Node.js 24).
 - `npm ci` za instalaciju Wrangler alata.
 - `npm test` za testiranje Worker API-ja i SQL migracije bez Cloudflare produkcije.
 - `node --check public/app.js` i `node --check src/worker.js` za provjeru sintakse.
@@ -32,3 +32,5 @@ Ovo nije provjera identiteta građana: drugi preglednik, brisanje kolačića ili
 - [ ] Provesti kratki pilot s nekoliko stvarnih korisnika, pa pripremiti objavu u Facebook grupi.
 
 Ako treba vratiti prethodnu verziju koda, ne briši tablicu podrški ni postojeće podatke. Stara verzija API-ja ne provodi novu deduplikaciju; rollback treba biti privremen, uz zaustavljenu mogućnost glasovanja ili drugi nadzor, dok se ne riješi problem.
+
+Razvojne ovisnosti: Wrangler je zaključan na provjerenu verziju; privremeni override `miniflare/ws` uklanja sigurnosnu ranjivost tranzitivne ovisnosti. Provjeriti pri sljedećem ažuriranju.
