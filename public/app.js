@@ -1,6 +1,10 @@
 "use strict";
 
-const SUPPORT_KEY = "zds.supported.v1";
+const supportInFlight = new Set();
+let supportWidget = null;
+let pendingSupport = null;
+let supportToken = "";
+let publicLoadState = "loading";
 
 
 const categoryIcons = {
@@ -16,6 +20,7 @@ const categoryIcons = {
 
 const state = {
   proposals: [],
+  adminProposals: [],
   search: "",
   category: "all",
   sort: "newest",
@@ -60,12 +65,7 @@ const el = {
 initialise();
 
 async function initialise() {
-    try {
-    localStorage.removeItem("zds.visitorId.v1");
-  } catch {
-    // Local storage može biti nedostupan.
-  }
-
+  if (window.innerWidth < 380) document.querySelector(".cf-turnstile").dataset.size = "compact";
   populateCategoryFilter();
   bindEvents();
 
@@ -76,12 +76,13 @@ async function initialise() {
 
   try {
     await loadPublicProposals();
+    publicLoadState = "ready";
     renderAll();
   } catch (error) {
     console.error(error);
 
-    el.proposalList.innerHTML =
-      '<div class="empty">Prijedloge trenutačno nije moguće učitati.</div>';
+    publicLoadState = "error";
+    renderPublicProposals();
 
     toast(
       error.message || "Učitavanje prijedloga nije uspjelo.",
@@ -95,10 +96,20 @@ function bindEvents() {
     el.charCount.textContent = el.proposalText.value.length;
   });
 
-  el.proposalForm.addEventListener(
-    "submit",
-    handleProposalSubmit
-  );
+  el.proposalForm.addEventListener("submit", handleProposalSubmit);
+  document.querySelector("#clearFilters").addEventListener("click", clearFilters);
+  document.querySelector("#confirmSupport").addEventListener("click", confirmSupport);
+  document.querySelector("#supportDialog").addEventListener("close", closeSupport);
+  el.adminPanelDialog.addEventListener("close", () => {
+    state.adminKey = null;
+    state.adminProposals = [];
+    state.adminStats = null;
+    el.adminList.replaceChildren();
+    el.adminCategoryStats.replaceChildren();
+    for (const field of [el.adminTotal, el.adminPending, el.adminApproved, el.adminRejected, el.adminSupports, el.adminApprovalRate, el.adminModerationTime]) {
+      field.textContent = "—";
+    }
+  });
 
   el.searchInput.addEventListener("input", event => {
     state.search = event.target.value
@@ -122,7 +133,7 @@ function bindEvents() {
     .querySelector("#openAdminButton")
     .addEventListener("click", () => {
       el.adminLoginDialog.showModal();
-      el.navLinks.classList.remove("open");
+      closeMenu();
     });
 
   el.adminLoginForm.addEventListener(
@@ -165,16 +176,34 @@ function bindEvents() {
     });
 
   el.menuButton.addEventListener("click", () => {
-    el.navLinks.classList.toggle("open");
+    const open = el.navLinks.classList.toggle("open");
+    el.menuButton.setAttribute("aria-expanded", String(open));
+    el.menuButton.setAttribute("aria-label", open ? "Zatvori izbornik" : "Otvori izbornik");
   });
 
   el.navLinks
     .querySelectorAll("a")
     .forEach(link => {
       link.addEventListener("click", () => {
-        el.navLinks.classList.remove("open");
+        closeMenu();
       });
     });
+}
+
+function closeMenu() {
+  el.navLinks.classList.remove("open");
+  el.menuButton.setAttribute("aria-expanded", "false");
+  el.menuButton.setAttribute("aria-label", "Otvori izbornik");
+}
+
+function clearFilters() {
+  state.search = "";
+  state.category = "all";
+  state.sort = "newest";
+  el.searchInput.value = "";
+  el.categoryFilter.value = "all";
+  el.sortFilter.value = "newest";
+  renderPublicProposals();
 }
 
 async function loadPublicProposals() {
@@ -193,20 +222,17 @@ async function loadPublicProposals() {
     );
   }
 
-  state.proposals = Array.isArray(result)
-    ? result.map(proposal =>
-        normalizeProposal(
-          proposal,
-          "approved"
-        )
-      )
-    : [];
+  if (!Array.isArray(result)) throw new Error("Neispravan odgovor poslužitelja.");
+  state.proposals = result.map(proposal => normalizeProposal(proposal, "approved"));
+  publicLoadState = "ready";
 }
 
 async function handleProposalSubmit(event) {
   event.preventDefault();
 
-  const text = el.proposalText.value.trim();
+  const feedback = document.querySelector("#formFeedback");
+  feedback.hidden = true;
+  const text = el.proposalText.value.trim().replace(/^(\.{3}|…)+/, "").trim();
   const category = el.proposalCategory.value;
   const description =
     el.proposalDescription.value.trim();
@@ -221,9 +247,9 @@ async function handleProposalSubmit(event) {
     return;
   }
 
-  if (text.length < 12) {
+  if (text.length < 12 || text.length > 300) {
     toast(
-      "Prijedlog treba imati najmanje 12 znakova.",
+      "Prijedlog treba imati između 12 i 300 znakova.",
       "error"
     );
 
@@ -262,6 +288,7 @@ async function handleProposalSubmit(event) {
   try {
     if (submitButton) {
       submitButton.disabled = true;
+      submitButton.textContent = "Šaljem prijedlog…";
     }
 
     const response = await fetch(
@@ -277,7 +304,9 @@ async function handleProposalSubmit(event) {
           text,
           category,
           description,
-          turnstileToken
+          turnstileToken,
+          rulesAccepted: el.rulesAccepted.checked,
+          website: el.website.value
         })
       }
     );
@@ -294,24 +323,25 @@ async function handleProposalSubmit(event) {
     el.proposalForm.reset();
     el.charCount.textContent = "0";
 
-    toast(
-      "Prijedlog je zaprimljen i čeka pregled administratora."
-    );
+    feedback.textContent = "Hvala! Prijedlog je zaprimljen i čeka pregled administratora.";
+    feedback.classList.remove("error");
+    feedback.hidden = false;
+    toast("Prijedlog je zaprimljen.");
   } catch (error) {
     console.error(error);
 
-    toast(
-      error.message ||
-        "Dogodila se pogreška pri slanju.",
-      "error"
-    );
+    feedback.textContent = error.message || "Dogodila se pogreška pri slanju.";
+    feedback.classList.add("error");
+    feedback.hidden = false;
+    toast(feedback.textContent, "error");
   } finally {
     if (window.turnstile) {
-      window.turnstile.reset();
+      try { window.turnstile.reset(); } catch { /* widget may not be ready */ }
     }
 
     if (submitButton) {
       submitButton.disabled = false;
+      submitButton.textContent = "Pošalji prijedlog";
     }
   }
 }
@@ -330,6 +360,11 @@ async function handleAdminLogin(event) {
       loadAdminStats(adminKey)
     ]);
 
+    if (!el.adminLoginDialog.open) {
+      state.adminProposals = [];
+      state.adminStats = null;
+      return;
+    }
     state.adminKey = adminKey;
     state.adminStatus =
       el.adminStatusFilter.value;
@@ -337,7 +372,7 @@ async function handleAdminLogin(event) {
     el.adminLoginDialog.close();
     el.adminCode.value = "";
 
-    renderAll();
+    renderAdmin();
     el.adminPanelDialog.showModal();
   } catch (error) {
     console.error(error);
@@ -372,7 +407,7 @@ async function loadAdminProposals(
     );
   }
 
-  state.proposals = Array.isArray(result)
+  state.adminProposals = Array.isArray(result)
     ? result.map(proposal =>
         normalizeProposal(proposal)
       )
@@ -405,7 +440,7 @@ async function loadAdminStats(
 function renderAll() {
   renderStats();
   renderPublicProposals();
-  renderAdmin();
+  if (state.adminKey) renderAdmin();
 }
 
 function renderStats() {
@@ -437,6 +472,21 @@ function renderStats() {
 }
 
 function renderPublicProposals() {
+  const resultsCount = document.querySelector("#resultsCount");
+  const clearButton = document.querySelector("#clearFilters");
+  clearButton.hidden = !state.search && state.category === "all" && state.sort === "newest";
+  if (publicLoadState === "loading") return;
+  if (publicLoadState === "error") {
+    resultsCount.textContent = "";
+    el.proposalList.innerHTML = '<div class="empty"><p>Prijedloge trenutačno nije moguće učitati.</p><button class="button button-outline" id="retryLoad">Pokušaj ponovno</button></div>';
+    document.querySelector("#retryLoad").addEventListener("click", async () => {
+      publicLoadState = "loading";
+      setPublicLoadingState();
+      try { await loadPublicProposals(); renderAll(); }
+      catch { publicLoadState = "error"; renderPublicProposals(); }
+    });
+    return;
+  }
   const visible = state.proposals
     .filter(
       proposal =>
@@ -482,19 +532,19 @@ function renderPublicProposals() {
     );
   });
 
+  resultsCount.textContent = `${visible.length} od ${state.proposals.length} prijedloga`;
   if (!visible.length) {
-    el.proposalList.innerHTML =
-      '<div class="empty">Nema prijedloga koji odgovaraju odabranim kriterijima.</div>';
-
+    el.proposalList.innerHTML = state.proposals.length
+      ? '<div class="empty"><p>Nema prijedloga koji odgovaraju odabranim kriterijima.</p><button type="button" class="button button-outline" id="resetSearch">Prikaži sve</button></div>'
+      : '<div class="empty"><p>Još nema objavljenih prijedloga. Tvoja ideja može biti prva!</p><a class="button button-outline" href="#proposalForm">Pošalji prijedlog</a></div>';
+    document.querySelector("#resetSearch")?.addEventListener("click", clearFilters);
     return;
   }
 
-  const supported = loadSupported();
-
   el.proposalList.innerHTML = visible
     .map(proposal => {
-      const alreadySupported =
-        supported.includes(proposal.id);
+      const alreadySupported = proposal.supported;
+      const isBusy = supportInFlight.has(proposal.id);
 
       return `
         <article class="proposal-card">
@@ -549,9 +599,9 @@ function renderPublicProposals() {
             <button
               class="button button-outline"
               type="button"
-              data-support-id="${proposal.id}"
+              data-support-id="${escapeHtml(proposal.id)}"
               ${
-                alreadySupported
+                alreadySupported || isBusy
                   ? "disabled"
                   : ""
               }
@@ -559,7 +609,7 @@ function renderPublicProposals() {
               ${
                 alreadySupported
                   ? "Podržano ✓"
-                  : "Podrži"
+                  : isBusy ? "Spremam…" : "Podrži"
               }
             </button>
           </div>
@@ -584,92 +634,101 @@ function renderPublicProposals() {
     });
 }
 
-async function supportProposal(id) {
+async function supportProposal(id, token = "") {
+  const proposal = state.proposals.find(item => item.id === String(id));
+  if (!proposal || proposal.supported || supportInFlight.has(String(id))) return;
+  if (pendingSupport && !token) return;
   const proposalId = String(id);
-  const supported = loadSupported();
-
-  if (supported.includes(proposalId)) {
-    toast(
-      "Ovaj prijedlog već si podržao u ovom pregledniku.",
-      "error"
-    );
-    return;
-  }
-
-  const proposal = state.proposals.find(
-    item => item.id === proposalId
-  );
-
-  if (
-    !proposal ||
-    proposal.status !== "approved"
-  ) {
-    toast(
-      "Prijedlog nije dostupan.",
-      "error"
-    );
-    return;
-  }
-
-  const button =
-    el.proposalList.querySelector(
-      `[data-support-id="${proposalId}"]`
-    );
-
+  supportInFlight.add(proposalId);
+  renderPublicProposals();
   try {
-    if (button) {
-      button.disabled = true;
-    }
-
-    const response = await fetch(
-      `/api/proposals/${encodeURIComponent(
-        proposalId
-      )}/support`,
-      {
-        method: "POST",
-        headers: {
-          Accept: "application/json"
-        }
-      }
-    );
-
+    const response = await fetch(`/api/proposals/${encodeURIComponent(proposalId)}/support`, {
+      method: "POST",
+      headers: token ? { Accept: "application/json", "Content-Type": "application/json" } : { Accept: "application/json" },
+      ...(token ? { body: JSON.stringify({ turnstileToken: token }) } : {})
+    });
     const result = await readJson(response);
-
-    if (!response.ok) {
-      throw new Error(
-        result.error ||
-          "Podršku nije moguće spremiti."
-      );
+    if (response.status === 428 && result.code === "verification_required" && !token) {
+      openSupport(proposalId);
+      return;
     }
-
-    proposal.support = Number(
-      result.support || 0
-    );
-
-    supported.push(proposalId);
-
-    localStorage.setItem(
-      SUPPORT_KEY,
-      JSON.stringify(supported)
-    );
-
+    if (!response.ok || !result.success || !result.supported) {
+      throw new Error(result.error || "Podršku nije moguće spremiti.");
+    }
+    const current = state.proposals.find(item => item.id === proposalId);
+    if (current) {
+      current.support = Number(result.support || 0);
+      current.supported = true;
+    }
+    if (token) document.querySelector("#supportDialog").close();
     renderStats();
-    renderPublicProposals();
-
-    toast("Hvala na podršci!");
+    toast(result.alreadySupported ? "Ovaj prijedlog već je podržan." : "Hvala na podršci!");
   } catch (error) {
-    console.error(error);
-
-    if (button) {
-      button.disabled = false;
+    if (token && pendingSupport) {
+      document.querySelector("#supportFeedback").textContent = error.message;
+      supportToken = "";
+      document.querySelector("#confirmSupport").disabled = true;
+      if (supportWidget !== null) window.turnstile?.reset(supportWidget);
     }
-
-    toast(
-      error.message ||
-        "Podršku nije moguće spremiti.",
-      "error"
-    );
+    toast(error.message || "Podršku nije moguće spremiti.", "error");
+  } finally {
+    supportInFlight.delete(proposalId);
+    renderPublicProposals();
   }
+}
+
+function openSupport(id) {
+  if (pendingSupport) return;
+  pendingSupport = id;
+  const dialog = document.querySelector("#supportDialog");
+  const feedback = document.querySelector("#supportFeedback");
+  const confirm = document.querySelector("#confirmSupport");
+  confirm.disabled = true;
+  feedback.textContent = "Učitavanje sigurnosne provjere…";
+  dialog.showModal();
+  if (!window.turnstile?.render) {
+    feedback.textContent = "Sigurnosna provjera nije učitana. Zatvori ovaj prozor i pokušaj ponovno.";
+    return;
+  }
+  try {
+    supportWidget = window.turnstile.render("#supportTurnstile", {
+      sitekey: document.querySelector(".cf-turnstile").dataset.sitekey,
+      action: "proposal_support",
+      size: window.innerWidth < 400 ? "compact" : "flexible",
+      theme: "light",
+      callback(token) {
+        supportToken = token;
+        feedback.textContent = "Sigurnosna provjera je dovršena.";
+        confirm.disabled = false;
+      },
+      "expired-callback"() {
+        supportToken = "";
+        confirm.disabled = true;
+        feedback.textContent = "Provjera je istekla. Pokušaj ponovno.";
+      },
+      "error-callback"() {
+        supportToken = "";
+        confirm.disabled = true;
+        feedback.textContent = "Provjera nije uspjela. Pokušaj ponovno.";
+      }
+    });
+  } catch {
+    feedback.textContent = "Provjera trenutačno nije dostupna. Zatvori prozor i pokušaj ponovno.";
+  }
+}
+
+async function confirmSupport() {
+  if (!pendingSupport || !supportToken) return;
+  document.querySelector("#confirmSupport").disabled = true;
+  await supportProposal(pendingSupport, supportToken);
+}
+
+function closeSupport() {
+  if (supportWidget !== null) window.turnstile?.remove(supportWidget);
+  supportWidget = null;
+  pendingSupport = null;
+  supportToken = "";
+  document.querySelector("#supportTurnstile").replaceChildren();
 }
 function renderAdminAnalytics() {
   const stats = state.adminStats;
@@ -788,7 +847,7 @@ function renderAdminAnalytics() {
       .join("");
 }
 function renderAdmin() {
-  const list = state.proposals.filter(
+  const list = state.adminProposals.filter(
     proposal => {
       return (
         state.adminStatus === "all" ||
@@ -799,16 +858,16 @@ function renderAdmin() {
   );
 
   el.adminTotal.textContent =
-    state.proposals.length;
+    state.adminProposals.length;
 
   el.adminPending.textContent =
-    state.proposals.filter(
+    state.adminProposals.filter(
       proposal =>
         proposal.status === "pending"
     ).length;
 
   el.adminApproved.textContent =
-    state.proposals.filter(
+    state.adminProposals.filter(
       proposal =>
         proposal.status === "approved"
     ).length;
@@ -853,10 +912,8 @@ function renderAdmin() {
               · ${proposal.support} podrški
             </p>
 
-            <span class="status ${proposal.status}">
-              ${statusLabel(
-                proposal.status
-              )}
+            <span class="status ${escapeHtml(proposal.status)}">
+              ${escapeHtml(statusLabel(proposal.status))}
             </span>
           </div>
 
@@ -867,7 +924,7 @@ function renderAdmin() {
                   <button
                     class="button button-soft"
                     data-action="approve"
-                    data-id="${proposal.id}"
+                    data-id="${escapeHtml(proposal.id)}"
                   >
                     Odobri
                   </button>
@@ -881,7 +938,7 @@ function renderAdmin() {
                   <button
                     class="button button-outline"
                     data-action="reject"
-                    data-id="${proposal.id}"
+                    data-id="${escapeHtml(proposal.id)}"
                   >
                     Odbij
                   </button>
@@ -892,7 +949,7 @@ function renderAdmin() {
             <button
               class="button button-danger"
               data-action="delete"
-              data-id="${proposal.id}"
+              data-id="${escapeHtml(proposal.id)}"
             >
               Izbriši
             </button>
@@ -991,7 +1048,8 @@ async function adminAction(action, id) {
 
         await Promise.all([
       loadAdminProposals(),
-      loadAdminStats()
+      loadAdminStats(),
+      loadPublicProposals()
     ]);
     renderAll();
 
@@ -1036,9 +1094,8 @@ function normalizeProposal(
     status: String(
       proposal.status || defaultStatus
     ),
-    support: Number(
-      proposal.support || 0
-    ),
+    support: Number(proposal.support || 0),
+    supported: Boolean(proposal.supported),
     createdAt:
       proposal.createdAt ||
       new Date().toISOString(),
@@ -1061,24 +1118,9 @@ function populateCategoryFilter() {
       .join("");
 }
 
-function loadSupported() {
-  try {
-    const stored =
-      localStorage.getItem(SUPPORT_KEY);
-
-    const parsed = stored
-      ? JSON.parse(stored)
-      : [];
-
-    return Array.isArray(parsed)
-      ? parsed.map(String)
-      : [];
-  } catch {
-    return [];
-  }
-}
 function exportCsv() {
-  if (!state.proposals.length) {
+  if (!state.adminKey) return;
+  if (!state.adminProposals.length) {
     toast(
       "Nema prijedloga za CSV izvoz.",
       "error"
@@ -1097,7 +1139,7 @@ function exportCsv() {
     "Kreirano",
     "Moderirano"
   ];
-    const rows = state.proposals.map(
+    const rows = state.adminProposals.map(
     proposal => [
       proposal.id,
       proposal.text,
@@ -1183,10 +1225,11 @@ function escapeCsvCell(value) {
   return `"${text.replace(/"/g, '""')}"`;
 }
 function exportJson() {
+  if (!state.adminKey) return;
   const blob = new Blob(
     [
       JSON.stringify(
-        state.proposals,
+        state.adminProposals,
         null,
         2
       )

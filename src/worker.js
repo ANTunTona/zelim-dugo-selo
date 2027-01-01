@@ -9,99 +9,190 @@ const allowedCategories = [
   "Ostalo"
 ];
 
+const VOTER_COOKIE = "__Host-zds-voter";
+const VOTER_MAX_AGE = 365 * 24 * 60 * 60;
+const encoder = new TextEncoder();
+const json = (body, status = 200, headers = {}) =>
+  Response.json(body, {
+    status,
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...headers
+    }
+  });
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-
+    const origin = request.headers.get("Origin");
     try {
+      if (request.method !== "GET" && origin && origin !== url.origin) {
+        return json({ error: "Zahtjev s druge stranice nije dopušten." }, 403);
+      }
       if (url.pathname === "/api/proposals" && request.method === "GET") {
-        return getApprovedProposals(env);
+        return await getApprovedProposals(request, env);
       }
-
       if (url.pathname === "/api/proposals" && request.method === "POST") {
-        return createProposal(request, env);
+        return await createProposal(request, env);
       }
-
-      if (
-        /^\/api\/proposals\/\d+\/support$/.test(url.pathname) &&
-        request.method === "POST"
-        ) {
-        return supportProposal(env, url);
+      if (/^\/api\/proposals\/\d+\/support$/.test(url.pathname) && request.method === "POST") {
+        return await supportProposal(request, env, url);
       }
-            if (url.pathname === "/api/admin/stats" && request.method === "GET") {
-        return getAdminStats(request, env);
+      if (url.pathname === "/api/admin/stats" && request.method === "GET") {
+        return await getAdminStats(request, env);
       }
-
       if (url.pathname === "/api/admin/proposals" && request.method === "GET") {
-        return getAdminProposals(request, env);
+        return await getAdminProposals(request, env);
       }
-
-      if (
-        url.pathname.startsWith("/api/admin/proposals/") &&
-        request.method === "PATCH"
-      ) {
-        return updateProposalStatus(request, env, url);
+      if (/^\/api\/admin\/proposals\/\d+$/.test(url.pathname) && request.method === "PATCH") {
+        return await updateProposalStatus(request, env, url);
       }
-      if (
-        url.pathname.startsWith("/api/admin/proposals/") &&
-        request.method === "DELETE"
-      ) {
-        return deleteProposal(request, env, url);
+      if (/^\/api\/admin\/proposals\/\d+$/.test(url.pathname) && request.method === "DELETE") {
+        return await deleteProposal(request, env, url);
       }
-      return new Response("API ruta nije pronađena.", { status: 404 });
+      return json({ error: "API ruta nije pronađena." }, 404);
     } catch (error) {
-      console.error(error);
-
-      return Response.json(
-        { error: "Dogodila se neočekivana pogreška." },
-        { status: 500 }
-      );
+      if (error instanceof RequestError) return json({ error: error.message }, error.status);
+      console.error("API error:", error);
+      return json({ error: "Dogodila se neočekivana pogreška." }, 500);
     }
   }
 };
 
-async function getApprovedProposals(env) {
-  const { results } = await env.DB.prepare(`
-    SELECT
-      id,
-      text,
-      description,
-      category,
-      support_count AS support,
-      created_at AS createdAt
-    FROM proposals
-    WHERE status = 'approved'
-    ORDER BY datetime(created_at) DESC
-  `).all();
+function safeResponse(body, options = {}) {
+  return json(body, options.status || 200);
+}
 
-  return Response.json(results);
+class RequestError extends Error {
+  constructor(message, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function readBody(request) {
+  const maxBytes = 8192;
+  if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get("Content-Type") || "")) {
+    throw new RequestError("Očekivan je JSON zahtjev.", 415);
+  }
+  if (Number(request.headers.get("Content-Length")) > maxBytes) {
+    throw new RequestError("Zahtjev je prevelik.", 413);
+  }
+  if (!request.body) throw new RequestError("Nedostaje sadržaj zahtjeva.");
+  const chunks = [];
+  let length = 0;
+  const reader = request.body.getReader();
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      length += value.byteLength;
+      if (length > maxBytes) {
+        await reader.cancel();
+        throw new RequestError("Zahtjev je prevelik.", 413);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    const body = JSON.parse(new TextDecoder().decode(bytes));
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error();
+    return body;
+  } catch {
+    throw new RequestError("Neispravan JSON zahtjev.");
+  }
+}
+
+function hex(buffer) {
+  return Array.from(new Uint8Array(buffer), n => n.toString(16).padStart(2, "0")).join("");
+}
+
+async function voterSignature(value, env) {
+  const secret = env.VOTER_SECRET || env.TURNSTILE_SECRET_KEY;
+  if (!secret) return null;
+  const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return hex(await crypto.subtle.sign("HMAC", key, encoder.encode("zds-voter-v1:" + value)));
+}
+
+function safeEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let mismatch = 0;
+  for (let i = 0; i < a.length; i++) mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return mismatch === 0;
+}
+
+async function readVoter(request, env) {
+  const cookie = (request.headers.get("Cookie") || "").split(/;\s*/).find(part => part.startsWith(VOTER_COOKIE + "="));
+  const value = cookie?.slice(VOTER_COOKIE.length + 1);
+  const match = value?.match(/^([a-f0-9-]{36})\.(\d{10})\.([a-f0-9]{64})$/);
+  if (!match || Number(match[2]) <= Math.floor(Date.now() / 1000)) return null;
+  const signature = await voterSignature(match[1] + "." + match[2], env);
+  return signature && safeEqual(signature, match[3]) ? match[1] : null;
+}
+
+async function voterHash(id) {
+  return hex(await crypto.subtle.digest("SHA-256", encoder.encode(id)));
+}
+
+async function issueVoterCookie(id, env) {
+  const value = id + "." + (Math.floor(Date.now() / 1000) + VOTER_MAX_AGE);
+  const signature = await voterSignature(value, env);
+  return `${VOTER_COOKIE}=${value}.${signature}; Path=/; Max-Age=${VOTER_MAX_AGE}; Secure; HttpOnly; SameSite=Lax`;
+}
+
+async function getApprovedProposals(request, env) {
+  const voter = await readVoter(request, env);
+  const hash = voter ? await voterHash(voter) : "";
+  const { results } = await env.DB.prepare(`
+    SELECT p.id, p.text, p.description, p.category,
+           p.support_count AS support, p.created_at AS createdAt,
+           EXISTS(SELECT 1 FROM proposal_supports s
+                  WHERE s.proposal_id = p.id AND s.voter_hash = ?) AS supported
+    FROM proposals p
+    WHERE p.status = 'approved'
+    ORDER BY datetime(p.created_at) DESC, p.id DESC
+  `).bind(hash).all();
+  return json(results.map(row => ({ ...row, supported: Boolean(row.supported) })));
 }
 
 async function createProposal(request, env) {
-  const body = await request.json();
+  const body = await readBody(request);
 
-  const text = String(body.text || "").trim();
-  const description = String(body.description || "").trim();
-  const category = String(body.category || "").trim();
+  const text = typeof body.text === "string" ? body.text.trim().replace(/^(\.{3}|…)+/, "").trim() : "";
+  const description = typeof body.description === "string" ? body.description.trim() : "";
+  const category = typeof body.category === "string" ? body.category.trim() : "";
 
   const turnstileToken = String(body.turnstileToken || "").trim();
 
+  if (body.rulesAccepted !== true || body.website) {
+    return json({ error: "Potvrdi pravila zajednice i pokušaj ponovno." }, 400);
+  }
+
   if (text.length < 12 || text.length > 300) {
-    return Response.json(
+    return safeResponse(
       { error: "Prijedlog mora imati između 12 i 300 znakova." },
       { status: 400 }
     );
   }
 
   if (description.length > 500) {
-    return Response.json(
+    return safeResponse(
       { error: "Obrazloženje može imati najviše 500 znakova." },
       { status: 400 }
     );
   }
 
   if (!allowedCategories.includes(category)) {
-    return Response.json(
+    return safeResponse(
       { error: "Odabrana kategorija nije dopuštena." },
       { status: 400 }
     );
@@ -109,14 +200,14 @@ async function createProposal(request, env) {
     if (!env.TURNSTILE_SECRET_KEY) {
     console.error("TURNSTILE_SECRET_KEY nije konfiguriran.");
 
-    return Response.json(
+    return safeResponse(
       { error: "Slanje prijedloga trenutačno nije dostupno." },
       { status: 503 }
     );
   }
 
   if (!turnstileToken || turnstileToken.length > 2048) {
-    return Response.json(
+    return safeResponse(
       { error: "Sigurnosna provjera nije dovršena." },
       { status: 400 }
     );
@@ -132,7 +223,7 @@ async function createProposal(request, env) {
   } catch (error) {
     console.error("Turnstile provjera nije dostupna:", error);
 
-    return Response.json(
+    return safeResponse(
       { error: "Sigurnosna provjera trenutačno nije dostupna." },
       { status: 503 }
     );
@@ -146,7 +237,7 @@ async function createProposal(request, env) {
     turnstileResult.action !== "proposal_submit" ||
     turnstileResult.hostname !== expectedHostname
   ) {
-    return Response.json(
+    return safeResponse(
       {
         error:
           "Sigurnosna provjera nije uspjela. Osvježi stranicu i pokušaj ponovno."
@@ -165,13 +256,13 @@ async function createProposal(request, env) {
     VALUES (?, ?, ?, 'pending')
   `)
     .bind(
-      text.replace(/^(\.{3}|…)+/, "").trim(),
+      text,
       description || null,
       category
     )
     .run();
 
-  return Response.json(
+  return safeResponse(
     {
       success: true,
       id: result.meta.last_row_id,
@@ -204,57 +295,64 @@ async function createProposal(request, env) {
   return response.json();
 }
 
-  async function supportProposal(env, url) {
-  const pathParts = url.pathname.split("/").filter(Boolean);
-  const id = Number(pathParts[2]);
-
-  if (!Number.isInteger(id) || id <= 0) {
-    return Response.json(
-      { error: "Neispravan ID prijedloga." },
-      { status: 400 }
-    );
+async function supportProposal(request, env, url) {
+  const id = Number(url.pathname.split("/")[3]);
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    return json({ error: "Neispravan ID prijedloga." }, 400);
+  }
+  if (!env.TURNSTILE_SECRET_KEY) {
+    return json({ error: "Podrška trenutačno nije dostupna." }, 503);
   }
 
-  const result = await env.DB.prepare(`
-    UPDATE proposals
-    SET support_count = support_count + 1
-    WHERE id = ? AND status = 'approved'
-  `)
-    .bind(id)
-    .run();
-
-  if (!result.meta.changes) {
-    return Response.json(
-      { error: "Prijedlog nije pronađen ili nije odobren." },
-      { status: 404 }
-    );
+  let voter = await readVoter(request, env);
+  let cookie;
+  if (!voter) {
+    if (!request.body) {
+      return json({ code: "verification_required", error: "Potrebna je sigurnosna provjera." }, 428);
+    }
+    const body = await readBody(request);
+    const token = typeof body.turnstileToken === "string" ? body.turnstileToken.trim() : "";
+    if (!token || token.length > 2048) {
+      return json({ code: "verification_required", error: "Potrebna je sigurnosna provjera." }, 428);
+    }
+    let result;
+    try {
+      result = await verifyTurnstileToken(token, env.TURNSTILE_SECRET_KEY);
+    } catch {
+      return json({ error: "Sigurnosna provjera trenutačno nije dostupna." }, 503);
+    }
+    if (!result.success || result.action !== "proposal_support" || result.hostname !== url.hostname) {
+      return json({ error: "Sigurnosna provjera nije uspjela. Pokušaj ponovno." }, 400);
+    }
+    voter = crypto.randomUUID();
+    cookie = await issueVoterCookie(voter, env);
   }
 
+  const hash = await voterHash(voter);
+  // Only approved proposals get votes. The unique key and AFTER INSERT
+  // trigger make both deduplication and increment atomic.
+  const insert = await env.DB.prepare(`
+    INSERT OR IGNORE INTO proposal_supports (proposal_id, voter_hash)
+    SELECT id, ? FROM proposals WHERE id = ? AND status = 'approved'
+  `).bind(hash, id).run();
   const proposal = await env.DB.prepare(`
-    SELECT support_count AS support
-    FROM proposals
-    WHERE id = ?
-  `)
-    .bind(id)
-    .first();
-
-  return Response.json({
-    success: true,
-    id,
-    support: Number(proposal.support || 0)
-  });
+    SELECT support_count AS support FROM proposals
+    WHERE id = ? AND status = 'approved'
+  `).bind(id).first();
+  if (!proposal) return json({ error: "Prijedlog nije pronađen ili nije odobren." }, 404);
+  return json({
+    success: true, id, support: Number(proposal.support || 0),
+    supported: true, alreadySupported: !insert.meta.changes
+  }, 200, cookie ? { "Set-Cookie": cookie } : {});
 }
 
-  function isAdminRequest(request, env) {
-  const adminKey = request.headers.get("X-Admin-Key");
-  return Boolean(env.ADMIN_KEY) && adminKey === env.ADMIN_KEY;
+function isAdminRequest(request, env) {
+  return Boolean(env.ADMIN_KEY) && safeEqual(request.headers.get("X-Admin-Key"), env.ADMIN_KEY);
 }
-
-
 
 async function deleteProposal(request, env, url) {
   if (!isAdminRequest(request, env)) {
-    return Response.json(
+    return safeResponse(
       { error: "Neovlašten pristup." },
       { status: 401 }
     );
@@ -262,8 +360,8 @@ async function deleteProposal(request, env, url) {
 
   const id = Number(url.pathname.split("/").pop());
 
-  if (!Number.isInteger(id) || id <= 0) {
-    return Response.json(
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    return safeResponse(
       { error: "Neispravan ID prijedloga." },
       { status: 400 }
     );
@@ -278,7 +376,7 @@ async function deleteProposal(request, env, url) {
     .first();
 
   if (!existing) {
-    return Response.json(
+    return safeResponse(
       { error: "Prijedlog nije pronađen." },
       { status: 404 }
     );
@@ -291,14 +389,14 @@ async function deleteProposal(request, env, url) {
     .bind(id)
     .run();
 
-  return Response.json({
+  return safeResponse({
     success: true,
     id
   });
 }
 async function getAdminStats(request, env) {
   if (!isAdminRequest(request, env)) {
-    return Response.json(
+    return safeResponse(
       { error: "Neovlašten pristup." },
       { status: 401 }
     );
@@ -375,7 +473,7 @@ async function getAdminStats(request, env) {
       ? null
       : Number(proposalStats.averageModerationHours);
 
-  return Response.json({
+  return safeResponse({
     totalProposals,
     pendingProposals,
     approvedProposals,
@@ -397,7 +495,7 @@ async function getAdminStats(request, env) {
 
 async function getAdminProposals(request, env) {
   if (!isAdminRequest(request, env)) {
-    return Response.json(
+    return safeResponse(
       { error: "Neovlašten pristup." },
       { status: 401 }
     );
@@ -417,12 +515,12 @@ async function getAdminProposals(request, env) {
     ORDER BY datetime(created_at) DESC
   `).all();
 
-  return Response.json(results);
+  return safeResponse(results);
 }
 
 async function updateProposalStatus(request, env, url) {
   if (!isAdminRequest(request, env)) {
-    return Response.json(
+    return safeResponse(
       { error: "Neovlašten pristup." },
       { status: 401 }
     );
@@ -430,18 +528,18 @@ async function updateProposalStatus(request, env, url) {
 
   const id = Number(url.pathname.split("/").pop());
 
-  if (!Number.isInteger(id) || id <= 0) {
-    return Response.json(
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    return safeResponse(
       { error: "Neispravan ID prijedloga." },
       { status: 400 }
     );
   }
 
-  const body = await request.json();
+  const body = await readBody(request);
   const status = String(body.status || "").trim();
 
   if (!["approved", "rejected"].includes(status)) {
-    return Response.json(
+    return safeResponse(
       { error: "Status mora biti approved ili rejected." },
       { status: 400 }
     );
@@ -456,7 +554,7 @@ async function updateProposalStatus(request, env, url) {
     .first();
 
   if (!existing) {
-    return Response.json(
+    return safeResponse(
       { error: "Prijedlog nije pronađen." },
       { status: 404 }
     );
@@ -466,13 +564,13 @@ async function updateProposalStatus(request, env, url) {
     UPDATE proposals
     SET
       status = ?,
-      moderated_at = CURRENT_TIMESTAMP
+      moderated_at = COALESCE(moderated_at, CURRENT_TIMESTAMP)
     WHERE id = ?
   `)
     .bind(status, id)
     .run();
 
-  return Response.json({
+  return safeResponse({
     success: true,
     id,
     status
