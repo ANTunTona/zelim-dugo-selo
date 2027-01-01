@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import worker from "../src/worker.js";
 
 const origin = "https://zelim.example.test";
-let db, env, originalFetch;
+let db, env, originalFetch, challengeSequence;
 function d1(database) {
   return {
     prepare(sql) {
@@ -25,6 +25,7 @@ function d1(database) {
   };
 }
 beforeEach(() => {
+  challengeSequence = 0;
   db = new DatabaseSync(":memory:");
   db.exec("PRAGMA foreign_keys = ON");
   db.exec(readFileSync(new URL("../schema.sql", import.meta.url), "utf8"));
@@ -37,7 +38,7 @@ beforeEach(() => {
     return Response.json({
       success: response !== "invalid",
       hostname: response === "wrong-host" ? "other.example.test" : "zelim.example.test",
-      action: response === "proposal" ? "proposal_submit" : "proposal_support"
+      action: response.startsWith("proposal") ? "proposal_submit" : "proposal_support"
     });
   };
 });
@@ -49,7 +50,7 @@ const request = (path, method = "GET", data, headers = {}) => worker.fetch(new R
   ...(data !== undefined ? { body: JSON.stringify(data) } : {})
 }), env);
 async function verifiedVote(id = 1) {
-  const response = await request(`/api/proposals/${id}/support`, "POST", { turnstileToken: "support" });
+  const response = await request(`/api/proposals/${id}/support`, "POST", { turnstileToken: "support-" + ++challengeSequence });
   assert.equal(response.status, 200);
   const cookie = response.headers.get("set-cookie");
   assert.match(cookie, /Secure; HttpOnly; SameSite=Lax/);
@@ -125,4 +126,44 @@ test("migration applies to existing counts without altering them", () => {
   legacy.exec("INSERT OR IGNORE INTO proposal_supports (proposal_id, voter_hash) VALUES (1, 'a'),(1, 'a');");
   assert.equal(legacy.prepare("SELECT support_count FROM proposals").get().support_count, 24);
   legacy.close();
+});
+
+test("an accepted Turnstile token cannot be replayed concurrently even if Siteverify accepts it", async () => {
+  const attempts = await Promise.all(Array.from({ length: 10 }, () => request("/api/proposals/1/support", "POST", { turnstileToken: "support-replayed" })));
+  assert.equal(attempts.filter(response => response.status === 200).length, 1);
+  assert.equal(attempts.filter(response => response.status === 400).length, 9);
+  assert.equal(db.prepare("SELECT support_count FROM proposals WHERE id=1").get().support_count, 8);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM turnstile_redemptions").get().n, 1);
+  const stored = db.prepare("SELECT token_hash FROM turnstile_redemptions").get().token_hash;
+  assert.match(stored, /^[a-f0-9]{64}$/);
+  assert.notEqual(stored, "support-replayed");
+});
+
+test("replayed proposal challenge does not create duplicate pending submissions", async () => {
+  const body = { text: "uredi novu pješačku stazu", category: "Promet", description: "", rulesAccepted: true, turnstileToken: "proposal-repeated" };
+  const attempts = await Promise.all(Array.from({ length: 5 }, () => request("/api/proposals", "POST", body)));
+  assert.equal(attempts.filter(response => response.status === 201).length, 1);
+  assert.equal(attempts.filter(response => response.status === 400).length, 4);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM proposals WHERE text=?").get(body.text).n, 1);
+});
+
+test("expired challenge records are cleaned up and migration is safe to reapply", async () => {
+  const migration = readFileSync(new URL("../migrations/0003_prevent_turnstile_replay.sql", import.meta.url), "utf8");
+  db.exec(migration);
+  db.exec("INSERT INTO turnstile_redemptions VALUES ('old-test-hash', 1)");
+  await verifiedVote();
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM turnstile_redemptions WHERE token_hash='old-test-hash'").get().n, 0);
+});
+
+test("missing secret fails closed, invalid lengths and content type are refused", async () => {
+  const body = { text: "dobije nova igrališta", category: "Djeca i mladi", rulesAccepted: true, turnstileToken: "proposal-new" };
+  assert.equal((await request("/api/proposals", "POST", {...body, text: "x".repeat(301)})).status, 400);
+  assert.equal((await request("/api/proposals", "POST", {...body, description: "x".repeat(501)})).status, 400);
+  assert.equal((await request("/api/proposals", "POST", {...body, turnstileToken: "x".repeat(2049)})).status, 400);
+  assert.equal((await worker.fetch(new Request(origin + "/api/proposals", {method:"POST", body:"plain text"}), env)).status, 415);
+  delete env.TURNSTILE_SECRET_KEY;
+  assert.equal((await request("/api/proposals", "POST", body)).status, 503);
+  assert.equal((await request("/api/proposals/1/support","POST")).status, 503);
+  delete env.ADMIN_KEY;
+  assert.equal((await request("/api/admin/proposals","GET",undefined,{"X-Admin-Key":"test-admin"})).status, 401);
 });

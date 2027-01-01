@@ -143,6 +143,18 @@ async function voterHash(id) {
   return hex(await crypto.subtle.digest("SHA-256", encoder.encode(id)));
 }
 
+// Claim a verified challenge once, even if Siteverify accepts a replay
+// before its global redemption state has converged. Do not retain raw tokens.
+async function claimTurnstileToken(token, env) {
+  const hash = await voterHash("turnstile:" + token);
+  const now = Math.floor(Date.now() / 1000);
+  await env.DB.prepare("DELETE FROM turnstile_redemptions WHERE expires_at <= ?").bind(now).run();
+  const result = await env.DB.prepare(
+    "INSERT OR IGNORE INTO turnstile_redemptions (token_hash, expires_at) VALUES (?, ?)"
+  ).bind(hash, now + 900).run();
+  return Boolean(result.meta.changes);
+}
+
 async function issueVoterCookie(id, env) {
   const value = id + "." + (Math.floor(Date.now() / 1000) + VOTER_MAX_AGE);
   const signature = await voterSignature(value, env);
@@ -246,6 +258,10 @@ async function createProposal(request, env) {
     );
   }
 
+  if (!await claimTurnstileToken(turnstileToken, env)) {
+    return json({ error: "Sigurnosna provjera već je iskorištena. Pokušaj ponovno." }, 400);
+  }
+
   const result = await env.DB.prepare(`
     INSERT INTO proposals (
       text,
@@ -323,6 +339,9 @@ async function supportProposal(request, env, url) {
     }
     if (!result.success || result.action !== "proposal_support" || result.hostname !== url.hostname) {
       return json({ error: "Sigurnosna provjera nije uspjela. Pokušaj ponovno." }, 400);
+    }
+    if (!await claimTurnstileToken(token, env)) {
+      return json({ error: "Sigurnosna provjera već je iskorištena. Pokušaj ponovno." }, 400);
     }
     voter = crypto.randomUUID();
     cookie = await issueVoterCookie(voter, env);
