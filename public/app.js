@@ -1218,7 +1218,7 @@ function escapeCsvCell(value) {
     .replace(/\r\n/g, "\n")
     .replace(/\r/g, "\n");
 
-  if (/^[\t\n ]*[=+\-@]/.test(text)) {
+  if (/^[\t\n]/.test(text) || /^\s*[=+\-@＝＋－＠]/u.test(text)) {
     text = "'" + text;
   }
 
