@@ -19,7 +19,8 @@ Ovo nije provjera identiteta građana: drugi preglednik, brisanje kolačića ili
 
 ## Kontrolna lista prije objave
 
-- [ ] Dopuniti javnu projektnu e-mail adresu u odjeljku Privatnost i kontakt; potvrditi tko je organizator, rokove čuvanja prijedloga/backupova te postupak zahtjeva za uklanjanje. Tekst o privatnosti je tehnički nacrt, nije potvrda pravne usklađenosti.
+- [x] Dopuniti javnu projektnu e-mail adresu u odjeljku Privatnost i kontakt: `buildyourcity.croatia@gmail.com`.
+- [ ] Potvrditi tko je organizator, rokove čuvanja prijedloga/backupova te postupak zahtjeva za uklanjanje. Tekst o privatnosti je tehnički nacrt, nije potvrda pravne usklađenosti.
 - [ ] Rotirati `ADMIN_KEY` u Cloudflareu ako još nije zamijenjen potpuno novim ključem. U starijim commitovima javnog repozitorija bio je hardkodiran administratorski kod; ne koristiti ga ponovno. Ne zapisivati novi ključ u repo ni chat.
 - [ ] Razmotriti privatni repozitorij, 2FA, ograničen GitHub pristup i zaštitu grane `main`.
 - [ ] Pregledati/ukloniti preostale testne prijedloge putem administracije nakon potvrde vlasnika, ne brisati druge zapise.
